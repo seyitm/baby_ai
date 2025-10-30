@@ -53,22 +53,45 @@ llm = ChatGoogleGenerativeAI(model=MODEL_NAME)
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")  # tokenUrl required syntactically
 
 def get_current_user_token(token: str = Depends(oauth2_scheme)) -> str:
+    """Gets the current user's access token from the request.
+
+    This function is a FastAPI dependency that uses the OAuth2PasswordBearer
+    scheme to extract the token from the 'Authorization' header.
+
+    Args:
+        token: The OAuth2 token extracted from the request.
+
+    Returns:
+        The user's access token.
+    """
     return token
+
 
 # ===== Request / Response Models =====
 class ChatInput(BaseModel):
+    """Defines the expected input structure for the /chat endpoint."""
     question: str
     session_id: Optional[str] = None
     baby_id: Optional[str] = None
 
+
 class ChatOutput(BaseModel):
+    """Defines the output structure for the /chat endpoint."""
     response: str
     session_id: str = Field(description="Conversation session id")
 
+
 # ===== Prompt Builders =====
 def get_context_prompt() -> ChatPromptTemplate:
-    """
-    Kişiselleştirilmiş mod – bebek kayıtları (logs) mevcut.
+    """Builds the LangChain prompt template for conversations with baby context.
+
+    This prompt is used when the user has a baby with logs, providing the LLM
+    with personalized data to analyze and respond to. The prompt instructs the
+    LLM to act as a baby development expert, analyzing patterns and giving
+    contextual advice.
+
+    Returns:
+        A ChatPromptTemplate configured for contextual conversations.
     """
     return ChatPromptTemplate.from_messages(
         [
@@ -119,8 +142,15 @@ Türkçe, sıcak, destekleyici ve profesyonel bir dille cevap ver. Ailelere güv
     )
 
 def get_general_prompt() -> ChatPromptTemplate:
-    """
-    Genel mod – bebek kayıtları yok (henüz bebek eklenmemiş veya log yok).
+    """Builds the LangChain prompt template for conversations without baby context.
+
+    This prompt is used when the user has not added a baby or there are no logs
+    available. It instructs the LLM to provide general, evidence-based advice
+    on baby care, development, and health, without making personalized
+    recommendations.
+
+    Returns:
+        A ChatPromptTemplate configured for general conversations.
     """
     return ChatPromptTemplate.from_messages(
         [
@@ -169,6 +199,18 @@ Türkçe, sıcak, destekleyici ve profesyonel bir dille cevap ver.
 # ===== Helpers =====
 MAX_HISTORY_MESSAGES = 20  # son N mesajı tut (user+ai toplam)
 def _build_memory(session_id: str, token: str) -> ConversationBufferMemory:
+    """Builds a conversation memory buffer from chat history.
+
+    Retrieves the last `MAX_HISTORY_MESSAGES` from the database for a given
+    session and loads them into a LangChain ConversationBufferMemory object.
+
+    Args:
+        session_id: The ID of the conversation session.
+        token: The user's JWT for authenticating the request to Supabase.
+
+    Returns:
+        A ConversationBufferMemory instance populated with recent messages.
+    """
     history = get_chat_history(session_id, token)
     memory = ConversationBufferMemory(memory_key="chat_history", return_messages=True)
     trimmed = history[-MAX_HISTORY_MESSAGES:]
@@ -189,9 +231,22 @@ async def chat(
     chat_input: ChatInput,
     token: str = Depends(get_current_user_token)
 ):
-    """
-    Ana sohbet endpoint'i.
-    Bebeğin gerçek zamanlı log kayıtlarını (mevcutsa) ekler, yoksa genel moda düşer.
+    """Processes a user's chat message and returns the AI's response.
+
+    This is the main chat endpoint. It orchestrates the process of:
+    1.  Identifying the user and their baby.
+    2.  Fetching relevant baby logs if available to create a context.
+    3.  Building the conversation history (memory).
+    4.  Selecting the appropriate prompt (contextual or general).
+    5.  Invoking the language model to get a response.
+    6.  Saving the new exchange to the chat history.
+
+    Args:
+        chat_input: The user's message, session ID, and optional baby ID.
+        token: The authenticated user's access token.
+
+    Returns:
+        A ChatOutput object containing the AI's response and session ID.
     """
     session_id = chat_input.session_id or str(uuid.uuid4())
 
@@ -260,12 +315,26 @@ async def chat(
 # ===== Root =====
 @app.get("/")
 def read_root():
+    """Returns a welcome message for the root endpoint.
+
+    This endpoint can be used for health checks or to simply verify that the
+    API is running.
+
+    Returns:
+        A dictionary with a welcome message.
+    """
     return {
         "message": "Welcome to the BabyAI Chatbot API v5.1. Gerçek zamanlı log destekli /chat endpoint kullanın."
     }
 
+
 # ===== Run (dev) =====
 def start():
+    """Starts the Uvicorn server for local development.
+
+    Reads the PORT from the environment variables (defaulting to 8080) and
+    runs the FastAPI application with auto-reloading enabled.
+    """
     port = int(os.environ.get("PORT", 8080))
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)
 
