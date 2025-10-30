@@ -6,9 +6,22 @@ from datetime import datetime
 
 # --- Client Initialization ---
 def _get_supabase_auth_client(access_token: str) -> Client:
-    """
-    Creates a Supabase client authenticated with the user's JWT (for RLS).
-    Uses service key to allow server-side access while RLS still applies with set_session.
+    """Creates a Supabase client authenticated with the user's JWT.
+
+    This helper function initializes a Supabase client using the service key
+    for server-side access but sets the user's session using their access
+    token. This ensures that all subsequent requests to the database enforce
+    Row-Level Security (RLS) policies based on the user's identity.
+
+    Args:
+        access_token: The user's JWT, used to authenticate and enforce RLS.
+
+    Returns:
+        An authenticated Supabase client instance.
+
+    Raises:
+        ValueError: If the Supabase URL or service key is not configured in
+            the environment variables.
     """
     supabase_url = os.environ.get("SUPABASE_URL")
     supabase_key = os.environ.get("SUPABASE_KEY")  # service role or anon with sufficient perms for RLS
@@ -20,9 +33,18 @@ def _get_supabase_auth_client(access_token: str) -> Client:
 
 # --- User/Baby Management ---
 def get_baby_id_for_user(access_token: str) -> Optional[str]:
-    """
-    Returns the most recent (by created_at) baby id that belongs to the authenticated user.
-    Expects babies table with column user_id referencing auth.uid().
+    """Retrieves the most recent baby ID for the authenticated user.
+
+    Fetches the `id` of the latest baby associated with the current user,
+    ordered by creation time. This is used to automatically select a baby
+    when the user does not specify one.
+
+    Args:
+        access_token: The user's JWT for authentication.
+
+    Returns:
+        The UUID of the most recent baby as a string, or None if the user has
+        no babies or an error occurs.
     """
     try:
         supabase = _get_supabase_auth_client(access_token)
@@ -48,7 +70,21 @@ def get_baby_id_for_user(access_token: str) -> Optional[str]:
 
 # --- Chat History (requires user's access token) ---
 def get_chat_history(session_id: str, access_token: str) -> List[Dict[str, Any]]:
-    """Fetches chat history for a session, authenticated with the user's token (RLS enforced)."""
+    """Fetches the chat history for a given session.
+
+    Retrieves all messages for a specific session ID, ordered chronologically.
+    RLS policies are expected to ensure that users can only access their own
+    chat history.
+
+    Args:
+        session_id: The unique identifier for the chat session.
+        access_token: The user's JWT for authentication.
+
+    Returns:
+        A list of dictionaries, where each dictionary represents a message
+        with its role and content. Returns an empty list if the session has
+        no history or an error occurs.
+    """
     try:
         supabase = _get_supabase_auth_client(access_token)
         response = (
@@ -64,9 +100,17 @@ def get_chat_history(session_id: str, access_token: str) -> List[Dict[str, Any]]
         return []
 
 def add_to_chat_history(session_id: str, role: str, message: str, access_token: str):
-    """
-    Adds a message to the chat history with the authenticated user's context.
-    RLS on chat_history should enforce: user_id = auth.uid() (with check).
+    """Saves a message to the chat history for a given session.
+
+    Inserts a new message into the `chat_history` table, associating it with
+    the current user and session. RLS policies must be in place to ensure
+    users can only write to their own history.
+
+    Args:
+        session_id: The unique identifier for the chat session.
+        role: The role of the message sender (e.g., 'human' or 'ai').
+        message: The content of the message.
+        access_token: The user's JWT for authentication.
     """
     try:
         supabase = _get_supabase_auth_client(access_token)
@@ -85,10 +129,23 @@ def add_to_chat_history(session_id: str, role: str, message: str, access_token: 
 
 # --- Baby Logs (real-time context for chatbot) ---
 def get_baby_logs_for_prompt(baby_id: str, access_token: str, limit: int = 100) -> str:
-    """
-    Fetches the most recent logs for a baby and formats them for LLM context.
-    Returns real-time baby data without needing pre-generated reports.
-    Also includes baby's age information for developmental context.
+    """Fetches and formats a baby's recent logs for use in an LLM prompt.
+
+    This function constructs a detailed, human-readable report of a baby's
+    latest activities. It first retrieves the baby's basic information (name,
+    age, gender) and then fetches the most recent log entries up to the
+    specified limit. The logs are grouped by category and formatted
+    chronologically to provide clear context for the language model.
+
+    Args:
+        baby_id: The unique identifier for the baby.
+        access_token: The user's JWT for authentication.
+        limit: The maximum number of log entries to retrieve.
+
+    Returns:
+        A formatted string containing the baby's info and recent logs, ready
+        to be inserted into a prompt. If an error occurs, a descriptive
+        message is returned.
     """
     try:
         supabase = _get_supabase_auth_client(access_token)
